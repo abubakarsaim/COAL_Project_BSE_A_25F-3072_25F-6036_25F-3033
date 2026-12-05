@@ -1,0 +1,748 @@
+; COAL platform engine | 8086
+; Assemble with: nasm -f bin MARIO.ASM -o MARIO.COM
+
+bits 16
+cpu 8086
+org 100h
+section .text
+jmp Start
+
+; ================================================================
+; CONSTANTS AND DATA OFFSETS
+; ================================================================
+; G_ offsets index the game array. E_ offsets index one enemy or item.
+; Each ordinary call pushes word arguments right to left. [BP+4] is the first.
+; RET n removes n argument bytes. General and segment registers are preserved
+; except for a documented AX result. Arithmetic flags may change.
+SCREEN_W equ 320
+SCREEN_H equ 200
+MAP_W equ 60
+MAP_H equ 12
+MAP_BYTES equ 720
+TITLE equ 0
+PLAYING equ 1
+PAUSED equ 2
+DYING equ 3
+LIFE_LOST equ 4
+WIN_SEQUENCE equ 5
+LEVEL_COMPLETE equ 6
+GAME_OVER equ 7
+EXIT equ 8
+LEFT equ 04Bh
+RIGHT equ 04Dh
+UP equ 048h
+DOWN equ 050h
+SPACE equ 039h
+SHIFT equ 02Ah
+KEY_ENTER equ 01Ch
+ESCAPE equ 001h
+PAUSEKEY equ 019h
+ENEMY_COUNT equ 8
+ITEM_COUNT equ 2
+WALK_ACC equ 87
+FRICTION equ 43
+BRAKE equ 174
+WALK_MAX equ 633
+RUN_MAX equ 1055
+GRAVITY equ 174
+FALL_MAX equ 1687
+JUMP_SPEED equ -2400
+JUMP_CUT equ -844
+BOUNCE_SPEED equ -1265
+HELD_BOUNCE equ -1700
+GOOMBA_SPEED equ 211
+KOOPA_SPEED equ 316
+SHELL_SPEED equ 1265
+MUSHROOM_SPEED equ 422
+; Simple byte offsets for ent data
+E_TYPE                   equ 0 ; 1 goomba, 2 koopa, 3 mushroom
+E_STATE                  equ 2 ; 0 dormant, 1 walk, 2 flat, 3 shell, 4 sliding, 5 removed
+E_X                      equ 4 ; extended position: low 8.8 word and signed region
+E_Y                      equ 8
+E_VX                     equ 12
+E_VY                     equ 14
+E_DIR                    equ 16
+E_TIMER                  equ 18
+E_GRACE                  equ 20
+ENEMY_BYTES              equ 22
+; Simple byte offsets for the shared game-data byte array
+G_STATE                  equ 0
+G_MENU                   equ 2
+G_FRAME                  equ 4
+G_ELAPSED                equ 6
+G_CAMERA                 equ 8
+G_SCORE                  equ 10
+G_COINS                  equ 14
+G_LIVES                  equ 16
+G_HP                     equ 18
+G_HEIGHT                 equ 20
+G_X                      equ 22
+G_Y                      equ 26
+G_VX                     equ 30
+G_VY                     equ 32
+G_HX                     equ 34
+G_HY                     equ 36
+G_PREVIOUS_FEET          equ 38
+G_GROUNDED               equ 40
+G_FACING                 equ 42
+G_INVULN                 equ 44
+G_CHAIN                  equ 46
+G_TIME                   equ 48
+G_PHASE                  equ 50
+G_HITX                   equ 54
+G_HITY                   equ 56
+G_WIN_START              equ 58
+G_POLE_POINTS            equ 60
+G_POP_X                  equ 62
+G_POP_Y                  equ 64
+G_POP_TIMER              equ 66
+G_BONUS                  equ 68
+G_BUFFER                 equ 70
+G_LAST_DIRECTION         equ 72
+G_HELD                   equ 74
+G_EDGE                   equ 202
+G_KEYS                   equ 330
+G_PRESSED                equ 458
+G_MAP                    equ 586
+G_ENEMIES                equ 1306
+G_ITEMS                  equ 1482
+GAME_BYTES               equ 1526
+
+
+; ================================================================
+; STARTUP, MEMORY AND INTERRUPTS
+; ================================================================
+; Start: DOS loader entry. Establish one program segment and an owned stack.
+; Input: DOS COM loader environment. Output: never returns. Registers: initialised.
+Start:
+ cli
+ mov ax,cs
+ mov ss,ax
+ mov sp,StackTop
+ mov ds,ax
+ mov es,ax
+ sti
+ cld
+ mov bx,1000h   ; keep 64 KB for the COM program and its stack
+ mov ah,4Ah
+ int 21h
+ jnc short .skipLongJump129
+ jmp near MemoryFailure
+.skipLongJump129:
+ mov bx,0FA0h   ; 4,000 paragraphs of 16 bytes for the frame buffer
+ mov ah,48h
+ int 21h
+ jnc short .skipLongJump133
+ jmp near MemoryFailure
+.skipLongJump133:
+ mov [Game+G_BUFFER],ax
+ mov ax,0013h
+ int 10h
+ ; Load the 16 game colours through the BIOS. ES:DX points to RGB triples.
+ push cs
+ pop es
+ mov dx,Palette
+ xor bx,bx
+ mov cx,16
+ mov ax,1012h
+ int 10h
+ mov ax,3509h   ; DOS returns the old keyboard handler in ES:BX
+ int 21h
+ mov [OldKeyboard],bx
+ mov [OldKeyboard+2],es
+ mov ax,351Ch
+ int 21h
+ mov [OldTimer],bx
+ mov [OldTimer+2],es
+ mov dx,KeyISR
+ mov ax,2509h
+ int 21h
+ mov dx,TimerISR
+ mov ax,251Ch
+ int 21h
+ mov byte [Hooked],1
+ mov si,Game
+ ; NewGame(si)
+ push si
+ call NewGame
+ mov word [si+G_STATE],TITLE
+ mov ax,[Ticks]
+ mov [Consumed],ax
+.main:
+ cli
+ mov ax,[Ticks]
+ cmp ax,[Consumed]
+ jne .tick
+ sti
+ hlt   ; sleep until an interrupt wakes the processor
+ jmp .main
+.tick:
+ inc word [Consumed]
+ sti
+ ; Snapshot(si)
+ push si
+ call Snapshot
+ ; Dispatch(si)
+ push si
+ call Dispatch
+ cmp word [si+G_STATE],EXIT
+ je CleanExit
+ jmp .main
+MemoryFailure:
+ mov ax,cs
+ mov ds,ax
+ mov dx,MemoryMessage
+ mov ah,09h
+ int 21h
+ mov ax,4C01h
+ int 21h
+; CleanExit: single termination path. Restore vectors before DOS reclaims code.
+; Inputs: resource ownership flags. Output: DOS return. No caller resumes.
+CleanExit:
+ cmp byte [Hooked],0
+ je .video
+ lds dx,[OldKeyboard]   ; restore the saved segment and offset into DS:DX
+ mov ax,2509h
+ int 21h
+ mov ax,cs
+ mov ds,ax
+ lds dx,[OldTimer]
+ mov ax,251Ch
+ int 21h
+ mov ax,cs
+ mov ds,ax
+ mov byte [Hooked],0
+.video:
+ mov ax,0003h
+ int 10h
+ mov ax,[Game+G_BUFFER]
+ or ax,ax
+ jz .exit
+ mov es,ax
+ mov ah,49h
+ int 21h
+.exit:
+ mov ax,4C00h
+ int 21h
+; KeyISR: IRQ1 consumes one scan byte. No DOS calls; exactly one PIC EOI.
+; Inputs: port 60h. Output: held/edge tables. All interrupted registers preserved.
+KeyISR:
+ push ax
+ push bx
+ push ds
+ push si
+ push cs
+ pop ds
+ mov si,Game
+ in al,60h   ; read the scan code before acknowledging the keyboard
+ mov bl,al
+ in al,61h
+ mov ah,al
+ or al,80h
+ out 61h,al
+ mov al,ah
+ out 61h,al
+ mov al,bl
+ cmp byte [SkipBytes],0
+ je .prefix
+ dec byte [SkipBytes]
+ jmp .ack
+.prefix:
+ cmp al,0E1h
+ jne .e0
+ mov byte [SkipBytes],5
+ jmp .ack
+.e0:
+ cmp al,0E0h
+ jne .code
+ mov byte [Prefix],1
+ jmp .ack
+.code:
+ cmp byte [Prefix],0
+ je .normal
+ mov byte [Prefix],0
+ mov ah,al
+ and ah,7Fh
+ cmp ah,2Ah
+ je .ack
+ cmp ah,36h
+ je .ack
+.normal:
+ xor bh,bh
+ and bx,7Fh
+ test al,80h   ; bit 7 distinguishes release from press
+ jnz .release
+ cmp byte [si+bx+G_HELD],0
+ jne .set
+ mov byte [si+bx+G_EDGE],1
+ cmp bx,LEFT
+ je .direction
+ cmp bx,RIGHT
+ jne .set
+.direction:
+ mov [si+G_LAST_DIRECTION],bx
+.set:
+ mov byte [si+bx+G_HELD],1
+ jmp .ack
+.release:
+ mov byte [si+bx+G_HELD],0
+.ack:
+ mov al,20h
+ out 20h,al   ; tell the PIC this keyboard interrupt is complete
+ pop si
+ pop ds
+ pop bx
+ pop ax
+ iret
+; TimerISR: BIOS user hook. Only increment ticks then tail-chain original 1Ch.
+; Inputs: BIOS timer call. Outputs: Ticks. Registers/flags preserved by IRET chain.
+TimerISR:
+ pushf
+ inc word [cs:Ticks]
+ popf
+ jmp far [cs:OldTimer]   ; let the previous timer handler finish the interrupt
+; Snapshot(game*): atomic copy of held keys and one-shot presses; clears ISR edges.
+Snapshot:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ pushf
+ cli
+ mov cx,128
+ xor bx,bx
+.loop:
+ mov al,[si+bx+G_HELD]
+ mov [si+bx+G_KEYS],al
+ mov al,[si+bx+G_EDGE]
+ mov [si+bx+G_PRESSED],al
+ mov byte [si+bx+G_EDGE],0
+ inc bx
+ dec cx
+ jnz .loop
+ popf
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+Palette:
+ db 0,0,0, 7,12,25, 15,32,48, 24,44,57
+ db 47,20,13, 63,49,17, 15,43,25, 7,27,16
+ db 62,61,53, 63,25,20, 40,24,14, 55,39,24
+ db 9,27,35, 19,46,47, 36,43,48, 63,63,63
+
+
+; ================================================================
+; POSITION, MOVEMENT, COLLISION AND SCORE
+; ================================================================
+; SetPos(position*,pixel): initialise fraction 0 and sign-extended region.
+SetPos:
+ push bp
+ mov bp,sp
+ push ax
+ push cx
+ push dx
+ push si
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov dx,ax
+ mov cl,8
+ shl ax,cl
+ sar dx,cl
+ mov [si],ax
+ mov [si+2],dx
+ pop si
+ pop dx
+ pop cx
+ pop ax
+ pop bp
+ ret 4
+; ResetMap(game*): restore 720 bytes from untouched original with REP MOVSB
+; Input: BP+4 game pointer. Outputs: working map; all registers preserved
+ResetMap:
+ push bp
+ mov bp,sp
+ push cx
+ push si
+ push di
+ push es
+ mov si,[bp+4]
+ push cs
+ pop es
+ mov di,si
+ add di,G_MAP
+ mov si,OriginalMap
+ mov cx,MAP_BYTES
+ cld
+ rep movsb   ; restore the level from the original map bytes
+ pop es
+ pop di
+ pop si
+ pop cx
+ pop bp
+ ret 2
+
+; ResetLevel(game*): restore map/spawns and all life state, preserving score/coins/lives.
+ResetLevel:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ push si
+ call ResetMap
+ mov word [si+G_CAMERA],0
+ mov word [si+G_STATE],PLAYING
+ mov word [si+G_HP],1
+ mov word [si+G_HEIGHT],16
+ mov word [si+G_VX],0
+ mov word [si+G_VY],0
+ mov word [si+G_HX],32
+ mov word [si+G_HY],144
+ mov word [si+G_GROUNDED],1
+ mov word [si+G_FACING],0
+ mov word [si+G_INVULN],0
+ mov word [si+G_CHAIN],0
+ mov word [si+G_TIME],300
+ mov word [si+G_PHASE],0
+ mov word [si+G_PHASE+2],0
+ mov word [si+G_ELAPSED],0
+ mov word [si+G_HITX],-1
+ mov word [si+G_BONUS],0
+ mov word [si+G_POP_TIMER],0
+ lea ax,[si+G_X]
+ push dx
+ ; SetPos(ax, 32)
+ mov dx,32
+ push dx
+ push ax
+ call SetPos
+ pop dx
+ lea ax,[si+G_Y]
+ push dx
+ ; SetPos(ax, 144)
+ mov dx,144
+ push dx
+ push ax
+ call SetPos
+ pop dx
+ lea di,[si+G_ENEMIES]
+ mov cx,ENEMY_COUNT+ITEM_COUNT
+.clear:
+ push di
+ mov bx,ENEMY_BYTES
+ xor ax,ax
+.zero:
+ mov [di],al
+ inc di
+ dec bx
+ jnz .zero
+ pop di
+ mov word [di+E_STATE],5
+ add di,ENEMY_BYTES
+ dec cx
+ jnz .clear
+ lea di,[si+G_ENEMIES]
+ mov bx,EnemySpawns
+ mov cx,6
+.spawn:
+ mov ax,[bx]
+ mov [di+E_TYPE],ax
+ mov word [di+E_STATE],0
+ mov word [di+E_DIR],-1
+ lea ax,[di+E_X]
+ ; SetPos(ax, [bx+2])
+ push word [bx+2]
+ push ax
+ call SetPos
+ lea ax,[di+E_Y]
+ push dx
+ ; SetPos(ax, 144)
+ mov dx,144
+ push dx
+ push ax
+ call SetPos
+ pop dx
+ add bx,4
+ add di,ENEMY_BYTES
+ dec cx
+ jnz .spawn
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; NewGame(game*): reset totals then reuse the complete life reset.
+NewGame:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov word [si+G_SCORE],0
+ mov word [si+G_SCORE+2],0
+ mov word [si+G_COINS],0
+ mov word [si+G_LIVES],3
+ ; ResetLevel(si)
+ push si
+ call ResetLevel
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+EnemySpawns: dw 1,144, 1,256, 1,400, 1,672, 2,512, 2,704
+
+
+
+
+; ================================================================
+; GAME STATES, DEATH AND WIN
+; ================================================================
+; Dispatch(game*): validate state, index jump table and call one state procedure.
+Dispatch:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_STATE],PAUSED
+ je .index
+ inc word [si+G_FRAME]
+.index:
+ mov bx,[si+G_STATE]
+ cmp bx,EXIT
+ jbe .valid
+ mov word [si+G_STATE],EXIT
+ mov bx,EXIT
+.valid:
+ shl bx,1
+ push si
+ call word [StateTable+bx]   ; BX selects a word containing the state routine address
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+StateTable: dw StateTitle,StatePlaying,StatePaused,StateDying,StateLifeLost,StateWin,StateComplete,StateGameOver,StateExit
+; StateTitle(game*): Up/Down select, Enter starts/exits, Esc exits.
+StateTitle:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+ESCAPE],0
+ je .menu
+ mov word [si+G_STATE],EXIT
+ jmp .done
+.menu:
+ mov al,[si+G_PRESSED+UP]
+ or al,[si+G_PRESSED+DOWN]
+ jz .enter
+ xor word [si+G_MENU],1
+.enter:
+ cmp byte [si+G_PRESSED+KEY_ENTER],0
+ je .done
+ cmp word [si+G_MENU],0
+ je .start
+ mov word [si+G_STATE],EXIT
+ jmp .done
+.start:
+ ; NewGame(si)
+ push si
+ call NewGame
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; StatePlaying(game*): exactly one fixed simulation tick in the manual's order.
+StatePlaying:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+ESCAPE],0
+ je .pause
+ mov word [si+G_STATE],TITLE
+ jmp .done
+.pause:
+ cmp byte [si+G_PRESSED+PAUSEKEY],0
+ je .update
+ mov word [si+G_STATE],PAUSED
+ jmp .done
+.update:
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; StatePaused(game*): preserve gameplay/timers; Esc back, P resume.
+StatePaused:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+ESCAPE],0
+ je .resume
+ mov word [si+G_STATE],TITLE
+ jmp .done
+.resume:
+ cmp byte [si+G_PRESSED+PAUSEKEY],0
+ je .done
+ mov word [si+G_STATE],PLAYING
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+StateDying:
+ ret 2
+StateLifeLost:
+ ret 2
+StateWin:
+ ret 2
+; StateComplete(game): Enter returns to the title after the win screen.
+StateComplete:
+ push bp
+ mov bp,sp
+ push si
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+KEY_ENTER],0
+ je .done
+ mov word [si+G_STATE],TITLE
+.done:
+ pop si
+ pop bp
+ ret 2
+; StateGameOver(game): wait for Enter before returning to the title.
+StateGameOver:
+ push bp
+ mov bp,sp
+ push si
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+KEY_ENTER],0
+ je .done
+ mov word [si+G_STATE],TITLE
+.done:
+ pop si
+ pop bp
+ ret 2
+; StateExit(game): the main loop sees EXIT and handles cleanup.
+StateExit:
+ ret 2
+; ================================================================
+; ORIGINAL PIXEL ART, FONT AND LEVEL MAP
+; ================================================================
+OriginalMap:
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,4,0,3,0,2,2,2,0,0,0,0,0,0,0,0,11,11,11,0,0,3,2,2,2,0,0,0,0,0,0,0,0,11,11,11,0,4,0,3,0,0,0,0,0,0,0,10,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,7,0,0,0,0,0,0,0,0,0,0,0,0,11,0,0,0,0,10,10,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,11,0,11,0,0,0,11,0,6,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,9,0,0,11,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,10,0,0,0,12,0,0,0,0,0,0
+ db 0,0,0,0,0,0,0,0,0,0,0,0,8,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,10,10,0,0,0,10,0,0,0,0,0,0
+ db 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+ db 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+
+
+Game: times GAME_BYTES db 0
+OldKeyboard: dw 0,0
+OldTimer: dw 0,0
+Ticks: dw 0
+Consumed: dw 0
+Hooked: db 0
+Prefix: db 0
+SkipBytes: db 0
+MemoryMessage: db 'Not enough DOS memory for the frame buffer.',13,10,'$'
+align 2
+StackBottom: times 4096 db 0
+StackTop:
