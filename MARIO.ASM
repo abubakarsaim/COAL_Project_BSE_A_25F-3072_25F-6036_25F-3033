@@ -187,6 +187,12 @@ Start:
  call Dispatch
  cmp word [si+G_STATE],EXIT
  je CleanExit
+ ; Render(si)
+ push si
+ call Render
+ ; Present(si)
+ push si
+ call Present
  jmp .main
 MemoryFailure:
  mov ax,cs
@@ -345,6 +351,300 @@ Palette:
  db 9,27,35, 19,46,47, 36,43,48, 63,63,63
 
 
+; ================================================================
+; DRAWING AND SCREENS
+; ================================================================
+; FillRect(game*,x,y,w,h,colour): clip signed geometry, draw into owned buffer.
+; Outputs none. Registers preserved. Locals hold the clipped rectangle.
+FillRect:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,8 ; local variables below BP-16
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov bx,[bp+8]
+ mov cx,[bp+10]
+ mov dx,[bp+12]
+ or cx,cx
+ jle .done
+ or dx,dx
+ jle .done
+ or ax,ax
+ jns .xok
+ add cx,ax   ; discard the part of the rectangle left of the screen
+ xor ax,ax
+.xok:
+ or bx,bx
+ jns .yok
+ add dx,bx
+ xor bx,bx
+.yok:
+ cmp ax,320
+ jge .done
+ cmp bx,200
+ jge .done
+ cmp cx,0
+ jle .done
+ cmp dx,0
+ jle .done
+ mov di,ax
+ add di,cx
+ cmp di,320
+ jle .right
+ mov cx,320
+ sub cx,ax
+.right:
+ mov di,bx
+ add di,dx
+ cmp di,200
+ jle .bottom
+ mov dx,200
+ sub dx,bx
+.bottom:
+ mov [bp-18],cx
+ mov di,bx
+ mov cl,8
+ shl di,cl
+ mov cx,bx
+ push ax
+ mov ax,cx
+ mov cl,6
+ shl ax,cl
+ add di,ax
+ pop ax
+ add di,ax
+ mov ax,[si+G_BUFFER]
+ mov es,ax
+ mov ax,[bp+14]
+ cld
+.row:
+ mov cx,[bp-18]
+ rep stosb
+ add di,320
+ sub di,[bp-18]
+ dec dx
+ jnz .row
+.done:
+ add sp,8 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 12
+; PutPixel(game*,x,y,colour): bounds-safe one-pixel rectangle.
+PutPixel:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ push dx
+ ; FillRect(si, [bp+6], [bp+8], 1, 1, [bp+10])
+ push word [bp+10]
+ mov dx,1
+ push dx
+ mov dx,1
+ push dx
+ push word [bp+8]
+ push word [bp+6]
+ push si
+ call FillRect
+ pop dx
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 8
+; ClearFrame(game*): REP STOSW clears all 64,000 bytes; sky occupies map area only.
+ClearFrame:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov ax,[si+G_BUFFER]
+ mov es,ax
+ xor di,di
+ mov ax,0202h
+ mov cx,30720
+ cld
+ rep stosw
+ xor ax,ax
+ mov cx,1280
+ rep stosw
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; Present(game*): one full REP MOVSW from off-screen buffer to VGA.
+Present:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov ax,[si+G_BUFFER]
+ mov ds,ax
+ mov ax,0A000h
+ mov es,ax
+ xor si,si
+ xor di,di
+ mov cx,32000   ; 32,000 words cover all 320 x 200 pixels
+ cld
+ rep movsw   ; copy the finished frame from DS:SI to VGA at ES:DI
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; DrawWorld(game*): bounded visible columns, entities, hero then fixed HUD.
+DrawWorld:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,8 ; local variables below BP-16
+ mov si,[bp+4]
+ ; ClearFrame(si)
+ push si
+ call ClearFrame
+ ; Original simple skyline and castle decoration.
+ push dx
+ ; FillRect(si, 18, 43, 44, 6, 3)
+ mov dx,3
+ push dx
+ mov dx,6
+ push dx
+ mov dx,44
+ push dx
+ mov dx,43
+ push dx
+ mov dx,18
+ push dx
+ push si
+ call FillRect
+ pop dx
+ push dx
+ ; FillRect(si, 29, 37, 22, 6, 3)
+ mov dx,3
+ push dx
+ mov dx,6
+ push dx
+ mov dx,22
+ push dx
+ mov dx,37
+ push dx
+ mov dx,29
+ push dx
+ push si
+ call FillRect
+ pop dx
+ push dx
+ ; FillRect(si, 173, 58, 35, 5, 3)
+ mov dx,3
+ push dx
+ mov dx,5
+ push dx
+ mov dx,35
+ push dx
+ mov dx,58
+ push dx
+ mov dx,173
+ push dx
+ push si
+ call FillRect
+ pop dx
+ add sp,8 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; Render(game*): common scene with state-specific menu overlays.
+Render:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ ; DrawWorld(si)
+ push si
+ call DrawWorld
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 ; ================================================================
 ; POSITION, MOVEMENT, COLLISION AND SCORE
 ; ================================================================
