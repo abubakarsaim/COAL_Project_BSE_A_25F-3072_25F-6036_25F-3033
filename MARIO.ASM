@@ -1971,6 +1971,136 @@ SetPos:
  pop ax
  pop bp
  ret 4
+; AdvancePos(position*,signed_delta8.8): carry/borrow across the local region.
+AdvancePos:
+ push bp
+ mov bp,sp
+ push ax
+ push dx
+ push si
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ xor dx,dx
+ cmp ax,0
+ jge .addDelta
+ dec dx                 ; negative deltas have FFFFh in the upper word
+.addDelta:
+ add [si],ax
+ adc [si+2],dx   ; carry into the region word when the local position wraps
+ pop si
+ pop dx
+ pop ax
+ pop bp
+ ret 4
+; GetTile(game*,pixel_x,pixel_y): AX tile. World sides solid, vertical outside sky.
+GetTile:
+ push bp
+ mov bp,sp
+ push bx
+ push cx
+ push dx
+ push si
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov bx,[bp+8]
+ cmp ax,0
+ jl .wall
+ cmp ax,960   ; the level is 60 tiles wide at 16 pixels per tile
+ jge .wall
+ cmp bx,16
+ jl .sky
+ cmp bx,192
+ jge .sky
+ mov cl,4
+ shr ax,cl
+ shr bx,cl
+ mov dx,60
+ xchg ax,bx
+ mul dx
+ add bx,ax
+ xor ax,ax
+ mov al,[si+bx+G_MAP]   ; BX is the tile index: row times map width plus column
+ jmp .done
+.wall:
+ mov ax,1
+ jmp .done
+.sky:
+ xor ax,ax
+.done:
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop bp
+ ret 6
+; Solid(game*,pixel_x,pixel_y): AX0 for sky/coin/pole, otherwise solid tile code.
+Solid:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ ; GetTile(si, [bp+6], [bp+8])
+ push word [bp+8]
+ push word [bp+6]
+ push si
+ call GetTile
+ cmp ax,11
+ je .no
+ cmp ax,12
+ jne .done
+.no:
+ xor ax,ax
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ add sp,2 ; discard saved AX: AX is this procedure's result
+ pop bp
+ ret 6
+; CacheHero(game*): derive whole-pixel draw/collision coordinates.
+CacheHero:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ lea ax,[si+G_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [si+G_HX],ax
+ lea ax,[si+G_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [si+G_HY],ax
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 ; AddScore(game*,low,high): ADD/ADC and unsigned saturation at 999999.
 AddScore:
  push bp
@@ -2212,6 +2342,342 @@ NewGame:
  pop ax
  pop bp
  ret 2
+; UpdateHero(game*): held-key acceleration and signed8.8 gravity, then axis moves.
+UpdateHero:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov ax,[si+G_HY]
+ add ax,[si+G_HEIGHT]
+ mov [si+G_PREVIOUS_FEET],ax   ; remember the feet before moving to distinguish stomps from side hits
+ mov word [si+G_HITX],-1
+ xor bx,bx
+ cmp byte [si+G_KEYS+LEFT],0
+ je .right
+ mov bx,-1
+.right:
+ cmp byte [si+G_KEYS+RIGHT],0
+ je .direction
+ cmp bx,0
+ je .onlyright
+ cmp word [si+G_LAST_DIRECTION],LEFT
+ je .direction
+.onlyright:
+ mov bx,1
+.direction:
+ mov ax,[si+G_VX]
+ cmp bx,0
+ je .friction
+ mov cx,WALK_ACC
+ cmp bx,0
+ jg .positive
+ mov word [si+G_FACING],1
+ cmp ax,0
+ jle .negativeacc
+ mov cx,BRAKE
+.negativeacc:
+ sub ax,cx
+ jmp .limit
+.positive:
+ mov word [si+G_FACING],0
+ cmp ax,0
+ jge .positiveacc
+ mov cx,BRAKE
+.positiveacc:
+ add ax,cx
+ jmp .limit
+.friction:
+ cmp ax,0
+ je .limit
+ jl .frictionnegative
+ sub ax,FRICTION
+ jns .limit
+ xor ax,ax
+ jmp .limit
+.frictionnegative:
+ add ax,FRICTION
+ js .limit
+ xor ax,ax
+.limit:
+ mov cx,WALK_MAX
+ cmp byte [si+G_KEYS+SHIFT],0
+ je .cap
+ mov cx,RUN_MAX
+.cap:
+ cmp ax,cx
+ jle .lower
+ mov ax,cx
+.lower:
+ neg cx
+ cmp ax,cx
+ jge .store
+ mov ax,cx
+.store:
+ mov [si+G_VX],ax
+ cmp byte [si+G_PRESSED+SPACE],0   ; start a jump on a fresh press
+ je .cut
+ cmp word [si+G_GROUNDED],0
+ je .cut
+ mov word [si+G_VY],JUMP_SPEED
+ mov word [si+G_GROUNDED],0
+.cut:
+ cmp byte [si+G_KEYS+SPACE],0
+ jne .gravity
+ cmp word [si+G_VY],JUMP_CUT
+ jge .gravity
+ mov word [si+G_VY],JUMP_CUT
+.gravity:
+ mov ax,[si+G_VY]
+ add ax,GRAVITY
+ cmp ax,FALL_MAX
+ jle .vertical
+ mov ax,FALL_MAX
+.vertical:
+ mov [si+G_VY],ax
+ ; MoveHeroX(si)
+ push si
+ call MoveHeroX
+ ; MoveHeroY(si)
+ push si
+ call MoveHeroY
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; MoveHeroX(game*): integrate fraction then test every whole-pixel step at 3 heights.
+MoveHeroX:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,6 ; local variables below BP-16
+ mov si,[bp+4]
+ lea ax,[si+G_X]
+ ; AdvancePos(ax, [si+G_VX])
+ push word [si+G_VX]
+ push ax
+ call AdvancePos
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-18],ax
+ mov dx,1
+ cmp ax,[si+G_HX]
+ jge .sign
+ mov dx,-1
+.sign:
+ mov [bp-20],dx
+.loop:
+ mov ax,[si+G_HX]
+ cmp ax,[bp-18]
+ je .done
+ add ax,[bp-20]
+ cmp ax,[si+G_CAMERA]
+ jl .block
+ cmp ax,944
+ jg .block
+ mov [bp-22],ax
+ add ax,2
+ cmp word [bp-20],0
+ jl .side
+ add ax,11
+.side:
+ mov bx,ax
+ mov dx,[si+G_HY]
+ inc dx
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .block
+ mov dx,[si+G_HEIGHT]
+ shr dx,1
+ add dx,[si+G_HY]
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .block
+ mov dx,[si+G_HY]
+ add dx,[si+G_HEIGHT]
+ dec dx
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .block
+ mov ax,[bp-22]
+ mov [si+G_HX],ax
+ jmp .loop
+.block:
+ mov word [si+G_VX],0
+ lea ax,[si+G_X]
+ ; SetPos(ax, [si+G_HX])
+ push word [si+G_HX]
+ push ax
+ call SetPos
+.done:
+ add sp,6 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; MoveHeroY(game*): stepwise feet/head resolution and a stationary support probe.
+MoveHeroY:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,6 ; local variables below BP-16
+ mov si,[bp+4]
+ lea ax,[si+G_Y]
+ ; AdvancePos(ax, [si+G_VY])
+ push word [si+G_VY]
+ push ax
+ call AdvancePos
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-18],ax
+ mov dx,1
+ cmp word [si+G_VY],0
+ jge .sign
+ mov dx,-1
+.sign:
+ mov [bp-20],dx
+ mov word [si+G_GROUNDED],0
+.loop:
+ mov dx,[si+G_HY]
+ cmp dx,[bp-18]
+ je .support
+ add dx,[bp-20]
+ mov [bp-22],dx
+ mov bx,[si+G_HX]
+ cmp word [bp-20],0
+ jl .head
+ add dx,[si+G_HEIGHT]
+ dec dx
+ add bx,2
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .landing
+ add bx,11
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .landing
+ jmp .advance
+.head:
+ add bx,8
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jz .advance
+ mov [si+G_HITX],bx
+ mov [si+G_HITY],dx
+ mov word [si+G_VY],0
+ lea ax,[si+G_Y]
+ ; SetPos(ax, [si+G_HY])
+ push word [si+G_HY]
+ push ax
+ call SetPos
+ jmp .done
+.advance:
+ mov ax,[bp-22]
+ mov [si+G_HY],ax
+ jmp .loop
+.landing:
+ mov word [si+G_VY],0
+ mov word [si+G_GROUNDED],1
+ mov word [si+G_CHAIN],0
+ lea ax,[si+G_Y]
+ ; SetPos(ax, [si+G_HY])
+ push word [si+G_HY]
+ push ax
+ call SetPos
+ jmp .done
+.support:
+ cmp word [si+G_VY],0
+ jl .done
+ mov bx,[si+G_HX]
+ add bx,2
+ mov dx,[si+G_HY]
+ add dx,[si+G_HEIGHT]
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .landing
+ add bx,11
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .landing
+.done:
+ add sp,6 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 EnemySpawns: dw 1,144, 1,256, 1,400, 1,672, 2,512, 2,704
 
 
@@ -2324,6 +2790,32 @@ StatePlaying:
  mov word [si+G_STATE],PAUSED
  jmp .done
 .update:
+ ; UpdateHero(si)
+ push si
+ call UpdateHero
+ cmp word [si+G_HY],192
+ jl .time
+ push dx
+ ; BeginDeath(si, 1)
+ mov dx,1
+ push dx
+ push si
+ call BeginDeath
+ pop dx
+ jmp .camera
+.time:
+ cmp word [si+G_TIME],0
+ jne .flag
+ push dx
+ ; BeginDeath(si, 0)
+ mov dx,0
+ push dx
+ push si
+ call BeginDeath
+ pop dx
+ jmp .camera
+.flag:
+.camera:
 .done:
  pop ds
  pop es
@@ -2367,9 +2859,113 @@ StatePaused:
  pop ax
  pop bp
  ret 2
+; BeginDeath(game*,pit_flag): idempotent transition, pit skips upward hop.
+BeginDeath:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_STATE],PLAYING
+ jne .done
+ mov word [si+G_STATE],DYING
+ mov word [si+G_HP],0
+ mov word [si+G_ELAPSED],0
+ mov word [si+G_GROUNDED],0
+ mov word [si+G_INVULN],0
+ cmp word [bp+6],0
+ jne .done
+ mov word [si+G_VY],-2048
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 4
+; StateDying(game*): no world updates; animate ballistic rise/fall, then debit once.
 StateDying:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ inc word [si+G_ELAPSED]
+ add word [si+G_VY],GRAVITY
+ lea ax,[si+G_Y]
+ ; AdvancePos(ax, [si+G_VY])
+ push word [si+G_VY]
+ push ax
+ call AdvancePos
+ ; CacheHero(si)
+ push si
+ call CacheHero
+ cmp word [si+G_ELAPSED],27
+ jb .done
+ cmp word [si+G_HY],200
+ jl .done
+ dec word [si+G_LIVES]
+ mov word [si+G_ELAPSED],0
+ mov word [si+G_STATE],LIFE_LOST
+ cmp word [si+G_LIVES],0
+ jne .done
+ mov word [si+G_STATE],GAME_OVER
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
  ret 2
+; StateLifeLost(game*): approximately 2 seconds then full life reset.
 StateLifeLost:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ inc word [si+G_ELAPSED]
+ cmp word [si+G_ELAPSED],36
+ jb .done
+ ; ResetLevel(si)
+ push si
+ call ResetLevel
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
  ret 2
 StateWin:
  ret 2
