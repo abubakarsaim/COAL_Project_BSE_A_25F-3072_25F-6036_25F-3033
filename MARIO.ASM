@@ -1431,6 +1431,465 @@ Render:
  ; DrawWorld(si)
  push si
  call DrawWorld
+ mov ax,[si+G_STATE]
+ cmp ax,PLAYING
+ jne short .skipLongJump1432
+ jmp near .done
+.skipLongJump1432:
+ cmp ax,DYING
+ jne short .skipLongJump1434
+ jmp near .done
+.skipLongJump1434:
+ cmp ax,WIN_SEQUENCE
+ jne short .skipLongJump1436
+ jmp near .done
+.skipLongJump1436:
+ push dx
+ ; FillRect(si, 24, 29, 272, 137, 1)
+ mov dx,1
+ push dx
+ mov dx,137
+ push dx
+ mov dx,272
+ push dx
+ mov dx,29
+ push dx
+ mov dx,24
+ push dx
+ push si
+ call FillRect
+ pop dx
+ push dx
+ ; FillRect(si, 26, 31, 268, 2, 5)
+ mov dx,5
+ push dx
+ mov dx,2
+ push dx
+ mov dx,268
+ push dx
+ mov dx,31
+ push dx
+ mov dx,26
+ push dx
+ push si
+ call FillRect
+ pop dx
+ push dx
+ ; FillRect(si, 26, 162, 268, 2, 5)
+ mov dx,5
+ push dx
+ mov dx,2
+ push dx
+ mov dx,268
+ push dx
+ mov dx,162
+ push dx
+ mov dx,26
+ push dx
+ push si
+ call FillRect
+ pop dx
+ cmp ax,TITLE
+ jne short .skipLongJump1483
+ jmp near .title
+.skipLongJump1483:
+ cmp ax,PAUSED
+ jne short .skipLongJump1485
+ jmp near .pause
+.skipLongJump1485:
+ cmp ax,LIFE_LOST
+ jne short .skipLongJump1487
+ jmp near .life
+.skipLongJump1487:
+ cmp ax,LEVEL_COMPLETE
+ jne short .skipLongJump1489
+ jmp near .win
+.skipLongJump1489:
+ push dx
+ ; Text(si, 70, 60, OverText, 9, 3)
+ mov dx,3
+ push dx
+ mov dx,9
+ push dx
+ mov dx,OverText
+ push dx
+ mov dx,60
+ push dx
+ mov dx,70
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 76, 96, FinalText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,FinalText
+ push dx
+ mov dx,96
+ push dx
+ mov dx,76
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 164, 94, [si+G_SCORE], [si+G_SCORE+2], 6, 5, 2)
+ mov dx,2
+ push dx
+ mov dx,5
+ push dx
+ mov dx,6
+ push dx
+ push word [si+G_SCORE+2]
+ push word [si+G_SCORE]
+ mov dx,94
+ push dx
+ mov dx,164
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 72, 137, ContinueText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,ContinueText
+ push dx
+ mov dx,137
+ push dx
+ mov dx,72
+ push dx
+ push si
+ call Text
+ pop dx
+ jmp .done
+.title:
+ push dx
+ ; Text(si, 50, 44, TitleText, 5, 3)
+ mov dx,3
+ push dx
+ mov dx,5
+ push dx
+ mov dx,TitleText
+ push dx
+ mov dx,44
+ push dx
+ mov dx,50
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 82, 65, EngineText, 13, 2)
+ mov dx,2
+ push dx
+ mov dx,13
+ push dx
+ mov dx,EngineText
+ push dx
+ mov dx,65
+ push dx
+ mov dx,82
+ push dx
+ push si
+ call Text
+ pop dx
+ mov ax,[si+G_MENU]
+ mov bx,85
+ cmp ax,0
+ je .highlight
+ mov bx,104
+.highlight:
+ push dx
+ ; FillRect(si, 108, bx, 100, 14, 12)
+ mov dx,12
+ push dx
+ mov dx,14
+ push dx
+ mov dx,100
+ push dx
+ push bx
+ mov dx,108
+ push dx
+ push si
+ call FillRect
+ pop dx
+ mov bx,5
+ mov dx,8
+ cmp word [si+G_MENU],0
+ je .startselected
+ xchg bx,dx
+.startselected:
+ push dx
+ ; Text(si, 116, 90, StartText, bx, 2)
+ mov dx,2
+ push dx
+ push bx
+ mov dx,StartText
+ push dx
+ mov dx,90
+ push dx
+ mov dx,116
+ push dx
+ push si
+ call Text
+ pop dx
+ push cx
+ ; Text(si, 116, 109, ExitText, dx, 2)
+ mov cx,2
+ push cx
+ push dx
+ mov cx,ExitText
+ push cx
+ mov cx,109
+ push cx
+ mov cx,116
+ push cx
+ push si
+ call Text
+ pop cx
+ push dx
+ ; Text(si, 56, 135, ControlText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,ControlText
+ push dx
+ mov dx,135
+ push dx
+ mov dx,56
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 64, 146, ControlText2, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,ControlText2
+ push dx
+ mov dx,146
+ push dx
+ mov dx,64
+ push dx
+ push si
+ call Text
+ pop dx
+ jmp .done
+.pause:
+ push dx
+ ; Text(si, 88, 72, PauseText, 5, 3)
+ mov dx,3
+ push dx
+ mov dx,5
+ push dx
+ mov dx,PauseText
+ push dx
+ mov dx,72
+ push dx
+ mov dx,88
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 76, 111, ResumeText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,ResumeText
+ push dx
+ mov dx,111
+ push dx
+ mov dx,76
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 72, 137, BackText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,BackText
+ push dx
+ mov dx,137
+ push dx
+ mov dx,72
+ push dx
+ push si
+ call Text
+ pop dx
+ jmp .done
+.life:
+ push dx
+ ; Text(si, 88, 57, WorldLarge, 8, 2)
+ mov dx,2
+ push dx
+ mov dx,8
+ push dx
+ mov dx,WorldLarge
+ push dx
+ mov dx,57
+ push dx
+ mov dx,88
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; DrawSprite(si, 116, 91, SpriteSmallStand, 0)
+ mov dx,0
+ push dx
+ mov dx,SpriteSmallStand
+ push dx
+ mov dx,91
+ push dx
+ mov dx,116
+ push dx
+ push si
+ call DrawSprite
+ pop dx
+ push dx
+ ; Number(si, 152, 94, [si+G_LIVES], 0, 2, 5, 3)
+ mov dx,3
+ push dx
+ mov dx,5
+ push dx
+ mov dx,2
+ push dx
+ mov dx,0
+ push dx
+ push word [si+G_LIVES]
+ mov dx,94
+ push dx
+ mov dx,152
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 100, 135, LifeText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LifeText
+ push dx
+ mov dx,135
+ push dx
+ mov dx,100
+ push dx
+ push si
+ call Text
+ pop dx
+ jmp .done
+.win:
+ push dx
+ ; Text(si, 48, 49, WinText, 5, 2)
+ mov dx,2
+ push dx
+ mov dx,5
+ push dx
+ mov dx,WinText
+ push dx
+ mov dx,49
+ push dx
+ mov dx,48
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 48, 79, TimeBonusText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,TimeBonusText
+ push dx
+ mov dx,79
+ push dx
+ mov dx,48
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 196, 77, [si+G_BONUS], 0, 5, 5, 2)
+ mov dx,2
+ push dx
+ mov dx,5
+ push dx
+ mov dx,5
+ push dx
+ mov dx,0
+ push dx
+ push word [si+G_BONUS]
+ mov dx,77
+ push dx
+ mov dx,196
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 48, 104, FinalText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,FinalText
+ push dx
+ mov dx,104
+ push dx
+ mov dx,48
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 196, 102, [si+G_SCORE], [si+G_SCORE+2], 6, 15, 2)
+ mov dx,2
+ push dx
+ mov dx,15
+ push dx
+ mov dx,6
+ push dx
+ push word [si+G_SCORE+2]
+ push word [si+G_SCORE]
+ mov dx,102
+ push dx
+ mov dx,196
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 72, 137, ContinueText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,ContinueText
+ push dx
+ mov dx,137
+ push dx
+ mov dx,72
+ push dx
+ push si
+ call Text
+ pop dx
 .done:
  pop ds
  pop es
@@ -1450,6 +1909,24 @@ LabelLives: db 'LIVES',0
 LabelHealth: db 'HEALTH',0
 TimesText: db 'X',0
 WorldText: db '1-1',0
+WorldLarge: db 'WORLD 1-1',0
+TitleText: db 'SUPER MARIO',0
+EngineText: db 'ENGINE',0
+StartText: db 'START GAME',0
+ExitText: db 'EXIT',0
+ControlText: db 'ARROWS MOVE  SHIFT RUN',0
+ControlText2: db 'SPACE JUMP  P PAUSE',0
+PauseText: db 'PAUSED',0
+ResumeText: db 'PRESS P TO RESUME',0
+BackText: db 'ESC RETURNS TO TITLE',0
+OverText: db 'GAME OVER',0
+FinalText: db 'FINAL SCORE',0
+ContinueText: db 'PRESS ENTER FOR TITLE',0
+LifeText: db 'LIVES REMAINING',0
+WinText: db 'LEVEL COMPLETE',0
+TimeBonusText: db 'TIME BONUS',0
+
+
 ; ================================================================
 ; POSITION, MOVEMENT, COLLISION AND SCORE
 ; ================================================================
