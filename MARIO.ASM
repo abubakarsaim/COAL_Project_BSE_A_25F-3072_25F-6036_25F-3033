@@ -557,6 +557,186 @@ DrawSprite:
  pop ax
  pop bp
  ret 10
+; DrawGlyph(game*,x,y,rows*,colour,scale): original 3x 5 bitmap glyph.
+DrawGlyph:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,4 ; local variables below BP-16
+ mov si,[bp+4]
+ mov word [bp-18],0
+.row:
+ mov word [bp-20],0
+.col:
+ mov bx,[bp+10]
+ add bx,[bp-18]
+ mov al,[bx]
+ mov dx,4
+ mov cx,[bp-20]
+ shr dx,cl
+ test al,dl
+ jz .next
+ mov ax,[bp-20]
+ mul word [bp+14]
+ add ax,[bp+6]
+ mov bx,ax
+ mov ax,[bp-18]
+ mul word [bp+14]
+ add ax,[bp+8]
+ ; FillRect(si, bx, ax, [bp+14], [bp+14], [bp+12])
+ push word [bp+12]
+ push word [bp+14]
+ push word [bp+14]
+ push ax
+ push bx
+ push si
+ call FillRect
+.next:
+ inc word [bp-20]
+ cmp word [bp-20],3
+ jb .col
+ inc word [bp-18]
+ cmp word [bp-18],5
+ jb .row
+ add sp,4 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 12
+; Text(game*,x,y,string*,colour,scale): null-terminated original bitmap text.
+Text:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,4 ; local variables below BP-16
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov [bp-18],ax
+ mov bx,[bp+10]
+.loop:
+ xor ax,ax
+ mov al,[bx]
+ inc bx
+ or al,al
+ jz .done
+ cmp al,32
+ jb .replace
+ cmp al,90
+ jbe .glyph
+.replace:
+ mov al,'?'
+.glyph:
+ sub ax,32
+ mov dx,5
+ mul dx
+ add ax,Font
+ ; DrawGlyph(si, [bp-18], [bp+8], ax, [bp+12], [bp+14])
+ push word [bp+14]
+ push word [bp+12]
+ push ax
+ push word [bp+8]
+ push word [bp-18]
+ push si
+ call DrawGlyph
+ mov ax,[bp+14]
+ shl ax,1
+ shl ax,1
+ add [bp-18],ax
+ jmp .loop
+.done:
+ add sp,4 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 12
+; Number(game*,x,y,lo,hi,digits,colour,scale): unsigned 32-bit decimal.
+; Divide high word then low word by 10; push remainders and pop in display order.
+Number:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,16 ; local variables below BP-16
+ mov si,[bp+4]
+ mov ax,[bp+10]
+ mov [bp-18],ax
+ mov ax,[bp+12]
+ mov [bp-20],ax
+ mov cx,[bp+14]
+ mov bx,10
+.divide:
+ xor dx,dx
+ mov ax,[bp-20]
+ div bx
+ mov [bp-20],ax
+ mov ax,[bp-18]
+ div bx
+ mov [bp-18],ax
+ push dx
+ dec cx
+ jnz .divide
+ lea di,[bp-32]
+ mov cx,[bp+14]
+.pop:
+ pop ax
+ add al,'0'
+ mov [di],al
+ inc di
+ dec cx
+ jnz .pop
+ mov byte [di],0
+ lea ax,[bp-32]
+ ; Text(si, [bp+6], [bp+8], ax, [bp+16], [bp+18])
+ push word [bp+18]
+ push word [bp+16]
+ push ax
+ push word [bp+8]
+ push word [bp+6]
+ push si
+ call Text
+ add sp,16 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 16
 ; ClearFrame(game*): REP STOSW clears all 64,000 bytes; sky occupies map area only.
 ClearFrame:
  push bp
@@ -920,7 +1100,311 @@ DrawWorld:
  call DrawSprite
  pop dx
 .nopop:
+ ; DrawHUD(si)
+ push si
+ call DrawHUD
  add sp,8 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; DrawHUD(game*): two text rows, binary values converted only for display.
+DrawHUD:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ push dx
+ ; FillRect(si, 0, 0, 320, 16, 1)
+ mov dx,1
+ push dx
+ mov dx,16
+ push dx
+ mov dx,320
+ push dx
+ mov dx,0
+ push dx
+ mov dx,0
+ push dx
+ push si
+ call FillRect
+ pop dx
+ push dx
+ ; Text(si, 4, 1, LabelScore, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelScore
+ push dx
+ mov dx,1
+ push dx
+ mov dx,4
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 4, 9, [si+G_SCORE], [si+G_SCORE+2], 6, 15, 1)
+ mov dx,1
+ push dx
+ mov dx,15
+ push dx
+ mov dx,6
+ push dx
+ push word [si+G_SCORE+2]
+ push word [si+G_SCORE]
+ mov dx,9
+ push dx
+ mov dx,4
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 60, 1, LabelCoins, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelCoins
+ push dx
+ mov dx,1
+ push dx
+ mov dx,60
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 60, 9, TimesText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,TimesText
+ push dx
+ mov dx,9
+ push dx
+ mov dx,60
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 68, 9, [si+G_COINS], 0, 2, 5, 1)
+ mov dx,1
+ push dx
+ mov dx,5
+ push dx
+ mov dx,2
+ push dx
+ mov dx,0
+ push dx
+ push word [si+G_COINS]
+ mov dx,9
+ push dx
+ mov dx,68
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 104, 1, LabelWorld, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelWorld
+ push dx
+ mov dx,1
+ push dx
+ mov dx,104
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 104, 9, WorldText, 15, 1)
+ mov dx,1
+ push dx
+ mov dx,15
+ push dx
+ mov dx,WorldText
+ push dx
+ mov dx,9
+ push dx
+ mov dx,104
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 152, 1, LabelTime, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelTime
+ push dx
+ mov dx,1
+ push dx
+ mov dx,152
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 152, 9, [si+G_TIME], 0, 3, 15, 1)
+ mov dx,1
+ push dx
+ mov dx,15
+ push dx
+ mov dx,3
+ push dx
+ mov dx,0
+ push dx
+ push word [si+G_TIME]
+ mov dx,9
+ push dx
+ mov dx,152
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 200, 1, LabelLives, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelLives
+ push dx
+ mov dx,1
+ push dx
+ mov dx,200
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Text(si, 200, 9, TimesText, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,TimesText
+ push dx
+ mov dx,9
+ push dx
+ mov dx,200
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; Number(si, 208, 9, [si+G_LIVES], 0, 2, 15, 1)
+ mov dx,1
+ push dx
+ mov dx,15
+ push dx
+ mov dx,2
+ push dx
+ mov dx,0
+ push dx
+ push word [si+G_LIVES]
+ mov dx,9
+ push dx
+ mov dx,208
+ push dx
+ push si
+ call Number
+ pop dx
+ push dx
+ ; Text(si, 252, 1, LabelHealth, 8, 1)
+ mov dx,1
+ push dx
+ mov dx,8
+ push dx
+ mov dx,LabelHealth
+ push dx
+ mov dx,1
+ push dx
+ mov dx,252
+ push dx
+ push si
+ call Text
+ pop dx
+ push dx
+ ; DrawSprite(si, 252, 7, SpriteEmptyHeart, 0)
+ mov dx,0
+ push dx
+ mov dx,SpriteEmptyHeart
+ push dx
+ mov dx,7
+ push dx
+ mov dx,252
+ push dx
+ push si
+ call DrawSprite
+ pop dx
+ push dx
+ ; DrawSprite(si, 264, 7, SpriteEmptyHeart, 0)
+ mov dx,0
+ push dx
+ mov dx,SpriteEmptyHeart
+ push dx
+ mov dx,7
+ push dx
+ mov dx,264
+ push dx
+ push si
+ call DrawSprite
+ pop dx
+ cmp word [si+G_HP],0
+ je .done
+ push dx
+ ; DrawSprite(si, 252, 7, SpriteHeart, 0)
+ mov dx,0
+ push dx
+ mov dx,SpriteHeart
+ push dx
+ mov dx,7
+ push dx
+ mov dx,252
+ push dx
+ push si
+ call DrawSprite
+ pop dx
+ cmp word [si+G_HP],2
+ jne .done
+ push dx
+ ; DrawSprite(si, 264, 7, SpriteHeart, 0)
+ mov dx,0
+ push dx
+ mov dx,SpriteHeart
+ push dx
+ mov dx,7
+ push dx
+ mov dx,264
+ push dx
+ push si
+ call DrawSprite
+ pop dx
+.done:
  pop ds
  pop es
  pop di
@@ -958,6 +1442,14 @@ Render:
  pop ax
  pop bp
  ret 2
+LabelScore: db 'SCORE',0
+LabelCoins: db 'COINS',0
+LabelWorld: db 'WORLD',0
+LabelTime: db 'TIME',0
+LabelLives: db 'LIVES',0
+LabelHealth: db 'HEALTH',0
+TimesText: db 'X',0
+WorldText: db '1-1',0
 ; ================================================================
 ; POSITION, MOVEMENT, COLLISION AND SCORE
 ; ================================================================
@@ -1002,6 +1494,91 @@ SetPos:
  pop ax
  pop bp
  ret 4
+; AddScore(game*,low,high): ADD/ADC and unsigned saturation at 999999.
+AddScore:
+ push bp
+ mov bp,sp
+ push ax
+ push dx
+ push si
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov dx,[bp+8]
+ add [si+G_SCORE],ax
+ adc [si+G_SCORE+2],dx   ; include any carry from the low score word
+ jc .clamp
+ cmp word [si+G_SCORE+2],000Fh
+ ja .clamp
+ jb .done
+ cmp word [si+G_SCORE],423Fh
+ jbe .done
+.clamp:
+ mov word [si+G_SCORE+2],000Fh
+ mov word [si+G_SCORE],423Fh
+.done:
+ pop si
+ pop dx
+ pop ax
+ pop bp
+ ret 6
+; AddLife(game*): saturating life increment, including chain 1-UP and 100 coins.
+AddLife:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_LIVES],99
+ jae .done
+ inc word [si+G_LIVES]
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; AddCoin(game*): count reset at 100; no extra score for the life event itself.
+AddCoin:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ inc word [si+G_COINS]
+ cmp word [si+G_COINS],100
+ jb .done
+ mov word [si+G_COINS],0
+ ; AddLife(si)
+ push si
+ call AddLife
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 ; ResetMap(game*): restore 720 bytes from untouched original with REP MOVSB
 ; Input: BP+4 game pointer. Outputs: working map; all registers preserved
 ResetMap:
@@ -1881,6 +2458,86 @@ SpriteCastle:
  db 0,10,10,10,10,10,10,10,10,10,10,10,1,1,1,1,1,1,1,1,1,10,10,10,10,10,10,10,10,10,10,0
  db 0,10,10,10,10,10,10,10,10,10,10,10,1,1,1,1,1,1,1,1,1,10,10,10,10,10,10,10,10,10,10,0
  db 0,10,10,10,10,10,10,10,10,10,10,10,1,1,1,1,1,1,1,1,1,10,10,10,10,10,10,10,10,10,10,0
+SpriteHeart:
+ dw 10,8
+ db 0,0,0,0,0,0,0,0,0,0
+ db 0,9,9,9,0,0,9,9,9,0
+ db 9,9,9,9,9,9,9,9,9,9
+ db 9,9,9,9,9,9,9,9,9,9
+ db 0,9,9,9,9,9,9,9,9,0
+ db 0,0,9,9,9,9,9,9,0,0
+ db 0,0,0,9,9,9,9,0,0,0
+ db 0,0,0,0,9,9,0,0,0,0
+SpriteEmptyHeart:
+ dw 10,8
+ db 0,0,0,0,0,0,0,0,0,0
+ db 0,14,14,14,0,0,14,14,14,0
+ db 14,14,14,14,14,14,14,14,14,14
+ db 14,14,1,1,1,1,1,1,14,14
+ db 0,14,1,1,1,1,1,1,14,0
+ db 0,0,14,14,14,14,14,14,0,0
+ db 0,0,0,14,14,14,14,0,0,0
+ db 0,0,0,0,14,14,0,0,0,0
+Font:
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,2,7,2,0
+ db 0,0,0,0,0
+ db 0,0,7,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 7,5,5,5,7
+ db 2,6,2,2,7
+ db 6,1,2,4,7
+ db 6,1,2,1,6
+ db 5,5,7,1,1
+ db 7,4,6,1,6
+ db 3,4,7,5,7
+ db 7,1,2,2,2
+ db 7,5,7,5,7
+ db 7,5,7,1,6
+ db 0,2,0,2,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 0,0,0,0,0
+ db 6,1,2,0,2
+ db 0,0,0,0,0
+ db 2,5,7,5,5
+ db 6,5,6,5,6
+ db 3,4,4,4,3
+ db 6,5,5,5,6
+ db 7,4,6,4,7
+ db 7,4,6,4,4
+ db 3,4,5,5,3
+ db 5,5,7,5,5
+ db 7,2,2,2,7
+ db 1,1,1,5,2
+ db 5,5,6,5,5
+ db 4,4,4,4,7
+ db 5,7,7,5,5
+ db 5,7,7,7,5
+ db 2,5,5,5,2
+ db 6,5,6,4,4
+ db 2,5,5,7,3
+ db 6,5,6,5,5
+ db 3,4,2,1,6
+ db 7,2,2,2,2
+ db 5,5,5,5,7
+ db 5,5,5,5,2
+ db 5,5,7,7,5
+ db 5,5,2,5,5
+ db 5,5,2,2,2
+ db 7,1,2,4,7
 TilePointers: dw 0,TileGround,TileBrick,TileQuestionCoin,TileQuestionMushroom,TileEmpty,TilePipeTL,TilePipeTR,TilePipeBL,TilePipeBR,TileStair,SpriteCoin,TilePole
 OriginalMap:
  db 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
