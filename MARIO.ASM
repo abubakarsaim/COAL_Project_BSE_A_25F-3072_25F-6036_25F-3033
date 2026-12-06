@@ -3857,6 +3857,11 @@ StatePlaying:
  mov word [si+G_STATE],PAUSED
  jmp .done
 .update:
+ ; DebugKeys(si)
+ push si
+ call DebugKeys
+ cmp word [si+G_STATE],PLAYING
+ jne .done
  ; UpdateHero(si)
  push si
  call UpdateHero
@@ -4215,6 +4220,130 @@ StateGameOver:
 ; StateExit(game): the main loop sees EXIT and handles cleanup.
 StateExit:
  ret 2
+; DebugKeys(game*): disclosed F-key fixtures for otherwise difficult demo checks.
+; F1 time 5,F2 coins 99,F3 Super,F4 death,F5 lowflag,F6 highflag,F7 shell,F9 coin.
+DebugKeys:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp byte [si+G_PRESSED+3Bh],0
+ je .f2
+ mov word [si+G_TIME],5
+ mov word [si+G_PHASE],0
+ mov word [si+G_PHASE+2],0
+.f2:
+ cmp byte [si+G_PRESSED+3Ch],0
+ je .f3
+ mov word [si+G_COINS],99
+.f3:
+ cmp byte [si+G_PRESSED+3Dh],0
+ je .f4
+ cmp word [si+G_HP],2
+ je .f4
+ mov word [si+G_HP],2
+ mov word [si+G_HEIGHT],32
+ sub word [si+G_HY],16
+ lea ax,[si+G_Y]
+ ; SetPos(ax, [si+G_HY])
+ push word [si+G_HY]
+ push ax
+ call SetPos
+.f4:
+ cmp byte [si+G_PRESSED+3Eh],0
+ je .f5
+ push dx
+ ; BeginDeath(si, 0)
+ mov dx,0
+ push dx
+ push si
+ call BeginDeath
+ pop dx
+.f5:
+ mov bx,128
+ cmp byte [si+G_PRESSED+3Fh],0
+ jne .warp
+ mov bx,24
+ cmp byte [si+G_PRESSED+40h],0
+ je .f7
+.warp:
+ mov word [si+G_HX],848
+ mov [si+G_HY],bx
+ mov word [si+G_VX],0
+ mov word [si+G_VY],0
+ mov word [si+G_GROUNDED],0
+ lea ax,[si+G_X]
+ push dx
+ ; SetPos(ax, 848)
+ mov dx,848
+ push dx
+ push ax
+ call SetPos
+ pop dx
+ lea ax,[si+G_Y]
+ ; SetPos(ax, bx)
+ push bx
+ push ax
+ call SetPos
+.f7:
+ cmp byte [si+G_PRESSED+41h],0
+ je .f9
+ lea di,[si+G_ENEMIES]
+ mov word [di+E_TYPE],2
+ mov word [di+E_STATE],3
+ mov word [di+E_VX],0
+ mov word [di+E_VY],0
+ mov word [di+E_GRACE],0
+ mov ax,[si+G_HX]
+ add ax,8
+ lea bx,[di+E_X]
+ ; SetPos(bx, ax)
+ push ax
+ push bx
+ call SetPos
+ mov ax,[si+G_HY]
+ add ax,[si+G_HEIGHT]
+ sub ax,16
+ lea bx,[di+E_Y]
+ ; SetPos(bx, ax)
+ push ax
+ push bx
+ call SetPos
+.f9:
+ cmp byte [si+G_PRESSED+43h],0
+ je .done
+ ; AddCoin(si)
+ push si
+ call AddCoin
+ push dx
+ ; AddScore(si, 200, 0)
+ mov dx,0
+ push dx
+ mov dx,200
+ push dx
+ push si
+ call AddScore
+ pop dx
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+
+
 ; ================================================================
 ; ORIGINAL PIXEL ART, FONT AND LEVEL MAP
 ; ================================================================
