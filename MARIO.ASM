@@ -3049,6 +3049,219 @@ MoveEntity:
  pop ax
  pop bp
  ret 4
+; UpdateEntities(game*): activate within 16 px, update live records and flat timers.
+UpdateEntities:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ lea di,[si+G_ENEMIES]
+ mov cx,ENEMY_COUNT
+.loop:
+ cmp word [di+E_STATE],5
+ je .next
+ cmp word [di+E_STATE],2
+ jne .active
+ dec word [di+E_TIMER]
+ jnz .next
+ mov word [di+E_STATE],5
+ jmp .next
+.active:
+ cmp word [di+E_STATE],0
+ jne .speed
+ lea ax,[di+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov bx,[si+G_CAMERA]
+ add bx,336
+ cmp ax,bx
+ jg .next
+ mov word [di+E_STATE],1
+.speed:
+ mov ax,GOOMBA_SPEED
+ cmp word [di+E_TYPE],1
+ je .direction
+ mov ax,KOOPA_SPEED
+ cmp word [di+E_STATE],3
+ jne .sliding
+ xor ax,ax
+ jmp .direction
+.sliding:
+ cmp word [di+E_STATE],4
+ jne .direction
+ mov ax,SHELL_SPEED
+.direction:
+ cmp word [di+E_DIR],0
+ jge .set
+ neg ax
+.set:
+ mov [di+E_VX],ax
+ cmp word [di+E_GRACE],0
+ je .move
+ dec word [di+E_GRACE]
+.move:
+ ; MoveEntity(si, di)
+ push di
+ push si
+ call MoveEntity
+.next:
+ add di,ENEMY_BYTES
+ dec cx
+ jnz .loop
+ ; EnemyContacts(si)
+ push si
+ call EnemyContacts
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; EnemyContacts(game*): shell kills and walking enemy reversals.
+EnemyContacts:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,8 ; local variables below BP-16
+ mov si,[bp+4]
+ lea di,[si+G_ENEMIES]
+ mov word [bp-18],ENEMY_COUNT
+.outer:
+ cmp word [di+E_STATE],1
+ je .scan
+ cmp word [di+E_STATE],4
+ je short .skipLongJump3134
+ jmp near .nextouter
+.skipLongJump3134:
+.scan:
+ lea bx,[si+G_ENEMIES]
+ mov word [bp-20],ENEMY_COUNT
+.inner:
+ cmp bx,di
+ jne short .skipLongJump3140
+ jmp near .nextinner
+.skipLongJump3140:
+ cmp word [bx+E_STATE],0
+ jne short .skipLongJump3142
+ jmp near .nextinner
+.skipLongJump3142:
+ cmp word [bx+E_STATE],2
+ jne short .skipLongJump3144
+ jmp near .nextinner
+.skipLongJump3144:
+ cmp word [bx+E_STATE],5
+ jne short .skipLongJump3146
+ jmp near .nextinner
+.skipLongJump3146:
+ lea ax,[di+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-22],ax
+ lea ax,[di+E_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-24],ax
+ lea ax,[bx+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov dx,ax
+ lea ax,[bx+E_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ push cx
+ ; RectOverlap(si, [bp-22], [bp-24], 16, 16, dx, ax, 16, 16)
+ mov cx,16
+ push cx
+ mov cx,16
+ push cx
+ push ax
+ push dx
+ mov cx,16
+ push cx
+ mov cx,16
+ push cx
+ push word [bp-24]
+ push word [bp-22]
+ push si
+ call RectOverlap
+ pop cx
+ or ax,ax
+ jz .nextinner
+ cmp word [di+E_STATE],4
+ jne .turn
+ mov word [bx+E_STATE],5
+ push dx
+ ; AddScore(si, 500, 0)
+ mov dx,0
+ push dx
+ mov dx,500
+ push dx
+ push si
+ call AddScore
+ pop dx
+ jmp .nextinner
+.turn:
+ cmp word [bx+E_STATE],1
+ jne .nextinner
+ ; Turn away according to relative centres, so persistent overlap does not toggle.
+ lea ax,[bx+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ cmp [bp-22],ax
+ jl .left
+ mov word [di+E_DIR],1
+ mov word [bx+E_DIR],-1
+ jmp .nextinner
+.left:
+ mov word [di+E_DIR],-1
+ mov word [bx+E_DIR],1
+.nextinner:
+ add bx,ENEMY_BYTES
+ dec word [bp-20]
+ jz short .skipLongJump3217
+ jmp near .inner
+.skipLongJump3217:
+.nextouter:
+ add di,ENEMY_BYTES
+ dec word [bp-18]
+ jz short .skipLongJump3221
+ jmp near .outer
+.skipLongJump3221:
+ add sp,8 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 ; TriggerBlock(game*,head_x,head_y): mutate only working map and award once.
 TriggerBlock:
  push bp
@@ -3424,6 +3637,9 @@ StatePlaying:
  ; UpdateHero(si)
  push si
  call UpdateHero
+ ; UpdateEntities(si)
+ push si
+ call UpdateEntities
  ; UpdateItems(si)
  push si
  call UpdateItems
