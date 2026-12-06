@@ -2678,6 +2678,77 @@ MoveHeroY:
  pop ax
  pop bp
  ret 2
+; UpdateCamera(game*): monotonic follow after 160, clamp 640 and screen-left wall.
+UpdateCamera:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov ax,[si+G_HX]
+ sub ax,160
+ cmp ax,[si+G_CAMERA]
+ jle .wall
+ cmp ax,640
+ jle .set
+ mov ax,640
+.set:
+ mov [si+G_CAMERA],ax
+.wall:
+ mov ax,[si+G_HX]
+ cmp ax,[si+G_CAMERA]
+ jge .done
+ mov ax,[si+G_CAMERA]
+ mov [si+G_HX],ax
+ mov word [si+G_VX],0
+ lea bx,[si+G_X]
+ ; SetPos(bx, ax)
+ push ax
+ push bx
+ call SetPos
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; UpdateClock(game*): one stock PIT period per frame, retaining fractional seconds.
+UpdateClock:
+ push bp
+ mov bp,sp
+ push si
+ mov si,[bp+4]
+ inc word [si+G_PHASE+2] ; one timer tick adds 65,536 input-clock pulses
+ cmp word [si+G_PHASE+2],12h
+ jb .invuln
+ ja .second
+ cmp word [si+G_PHASE],34DEh   ; one second is 0012:34DEh input-clock pulses (high:low)
+ jb .invuln
+.second:
+ sub word [si+G_PHASE],34DEh
+ sbb word [si+G_PHASE+2],12h
+ cmp word [si+G_TIME],0
+ je .invuln
+ dec word [si+G_TIME]
+.invuln:
+ cmp word [si+G_INVULN],0
+ je .done
+ dec word [si+G_INVULN]
+.done:
+ pop si
+ pop bp
+ ret 2
 EnemySpawns: dw 1,144, 1,256, 1,400, 1,672, 2,512, 2,704
 
 
@@ -2793,6 +2864,9 @@ StatePlaying:
  ; UpdateHero(si)
  push si
  call UpdateHero
+ ; UpdateClock(si)
+ push si
+ call UpdateClock
  cmp word [si+G_HY],192
  jl .time
  push dx
@@ -2816,6 +2890,9 @@ StatePlaying:
  jmp .camera
 .flag:
 .camera:
+ ; UpdateCamera(si)
+ push si
+ call UpdateCamera
 .done:
  pop ds
  pop es
