@@ -3262,6 +3262,228 @@ EnemyContacts:
  pop ax
  pop bp
  ret 2
+; StompAward(game*): word-table score for first 10; each later stomp gives 1 life.
+StompAward:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_CHAIN],11
+ jae .life
+ inc word [si+G_CHAIN]
+ mov bx,[si+G_CHAIN]
+ cmp bx,11
+ jb .points
+.life:
+ ; AddLife(si)
+ push si
+ call AddLife
+ jmp .done
+.points:
+ dec bx
+ shl bx,1
+ mov ax,[StompPoints+bx]
+ push dx
+ ; AddScore(si, ax, 0)
+ mov dx,0
+ push dx
+ push ax
+ push si
+ call AddScore
+ pop dx
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; ApplyDamage(game*): Super shrinks feet-fixed; Small enters death once.
+ApplyDamage:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_INVULN],0
+ jne .done
+ cmp word [si+G_HP],2
+ jne .die
+ mov word [si+G_HP],1
+ mov word [si+G_HEIGHT],16
+ add word [si+G_HY],16
+ lea ax,[si+G_Y]
+ ; SetPos(ax, [si+G_HY])
+ push word [si+G_HY]
+ push ax
+ call SetPos
+ mov word [si+G_INVULN],36
+ jmp .done
+.die:
+ push dx
+ ; BeginDeath(si, 0)
+ mov dx,0
+ push dx
+ push si
+ call BeginDeath
+ pop dx
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; ResolveEntities(game*): state-specific hero contacts, previous-feet stomp test.
+ResolveEntities:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,4 ; local variables below BP-16
+ mov si,[bp+4]
+ lea di,[si+G_ENEMIES]
+ mov cx,ENEMY_COUNT
+.loop:
+ cmp word [si+G_STATE],PLAYING
+ je short .skipLongJump3344
+ jmp near .done
+.skipLongJump3344:
+ cmp word [di+E_STATE],0
+ jne short .skipLongJump3346
+ jmp near .next
+.skipLongJump3346:
+ cmp word [di+E_STATE],2
+ jne short .skipLongJump3348
+ jmp near .next
+.skipLongJump3348:
+ cmp word [di+E_STATE],5
+ jne short .skipLongJump3350
+ jmp near .next
+.skipLongJump3350:
+ cmp word [di+E_GRACE],0
+ je short .skipLongJump3352
+ jmp near .next
+.skipLongJump3352:
+ ; HeroOverlap(si, di)
+ push di
+ push si
+ call HeroOverlap
+ or ax,ax
+ jnz short .skipLongJump3358
+ jmp near .next
+.skipLongJump3358:
+ cmp word [di+E_STATE],3
+ je .kick
+ cmp word [si+G_VY],0
+ jle .hurt
+ lea ax,[di+E_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-18],ax
+ add ax,8
+ cmp [si+G_PREVIOUS_FEET],ax
+ jg .hurt
+ ; StompAward(si)
+ push si
+ call StompAward
+ cmp word [di+E_TYPE],1
+ jne .shell
+ mov word [di+E_STATE],2
+ mov word [di+E_TIMER],18
+ jmp .bounce
+.shell:
+ mov word [di+E_STATE],3
+ mov word [di+E_VX],0
+.bounce:
+ mov ax,[bp-18]
+ sub ax,[si+G_HEIGHT]
+ mov [si+G_HY],ax
+ lea bx,[si+G_Y]
+ ; SetPos(bx, ax)
+ push ax
+ push bx
+ call SetPos
+ mov ax,BOUNCE_SPEED
+ cmp byte [si+G_KEYS+SPACE],0
+ je .bounceset
+ mov ax,HELD_BOUNCE
+.bounceset:
+ mov [si+G_VY],ax
+ mov word [si+G_GROUNDED],0
+ jmp .next
+.hurt:
+ ; ApplyDamage(si)
+ push si
+ call ApplyDamage
+ jmp .next
+.kick:
+ mov word [di+E_STATE],4
+ mov word [di+E_GRACE],8
+ mov word [di+E_DIR],1
+ lea ax,[di+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ cmp [si+G_HX],ax
+ jl .kickscore
+ mov word [di+E_DIR],-1
+.kickscore:
+ push dx
+ ; AddScore(si, 400, 0)
+ mov dx,0
+ push dx
+ mov dx,400
+ push dx
+ push si
+ call AddScore
+ pop dx
+.next:
+ add di,ENEMY_BYTES
+ dec cx
+ jz short .skipLongJump3428
+ jmp near .loop
+.skipLongJump3428:
+.done:
+ add sp,4 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 ; TriggerBlock(game*,head_x,head_y): mutate only working map and award once.
 TriggerBlock:
  push bp
@@ -3525,6 +3747,7 @@ UpdateItems:
  pop ax
  pop bp
  ret 2
+StompPoints: dw 100,200,400,500,800,1000,2000,4000,5000,8000
 
 
 ; ================================================================
@@ -3640,6 +3863,11 @@ StatePlaying:
  ; UpdateEntities(si)
  push si
  call UpdateEntities
+ ; ResolveEntities(si)
+ push si
+ call ResolveEntities
+ cmp word [si+G_STATE],PLAYING
+ jne .done
  ; UpdateItems(si)
  push si
  call UpdateItems
