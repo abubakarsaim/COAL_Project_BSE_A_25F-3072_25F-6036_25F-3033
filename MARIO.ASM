@@ -2752,6 +2752,566 @@ UpdateClock:
 EnemySpawns: dw 1,144, 1,256, 1,400, 1,672, 2,512, 2,704
 
 
+; ================================================================
+; ENEMIES, BLOCKS AND ITEMS
+; ================================================================
+; RectOverlap(game*,x 1,y 1,w 1,h 1,x 2,y 2,w 2,h 2): AX1 for half-open AABB overlap.
+RectOverlap:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ add ax,[bp+10]
+ cmp ax,[bp+14]
+ jle .no
+ mov ax,[bp+14]
+ add ax,[bp+18]
+ cmp ax,[bp+6]
+ jle .no
+ mov ax,[bp+8]
+ add ax,[bp+12]
+ cmp ax,[bp+16]
+ jle .no
+ mov ax,[bp+16]
+ add ax,[bp+20]
+ cmp ax,[bp+8]
+ jle .no
+ mov ax,1
+ jmp .done
+.no:
+ xor ax,ax
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ add sp,2 ; discard saved AX: AX is this procedure's result
+ pop bp
+ ret 18
+; HeroOverlap(game*,entity*): AX boolean for centred 12 px hero body vs 16 px entity.
+HeroOverlap:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,4 ; local variables below BP-16
+ mov si,[bp+4]
+ mov di,[bp+6]
+ lea ax,[di+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-18],ax
+ lea ax,[di+E_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov bx,[si+G_HX]
+ add bx,2
+ push dx
+ ; RectOverlap(si, bx, [si+G_HY], 12, [si+G_HEIGHT], [bp-18], ax, 16, 16)
+ mov dx,16
+ push dx
+ mov dx,16
+ push dx
+ push ax
+ push word [bp-18]
+ push word [si+G_HEIGHT]
+ mov dx,12
+ push dx
+ push word [si+G_HY]
+ push bx
+ push si
+ call RectOverlap
+ pop dx
+ add sp,4 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ add sp,2 ; discard saved AX: AX is this procedure's result
+ pop bp
+ ret 4
+; MoveEntity(game*,entity*): walking/falling 16x 16 entity; no hidden global arguments.
+MoveEntity:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,10 ; local variables below BP-16
+ mov si,[bp+4]
+ mov di,[bp+6]
+ lea ax,[di+E_X]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-18],ax
+ lea ax,[di+E_Y]
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-20],ax
+ ; Walking Koopas turn before stepping beyond support.
+ cmp word [di+E_TYPE],2
+ jne .integrate
+ cmp word [di+E_STATE],1
+ jne .integrate
+ mov bx,[bp-18]
+ cmp word [di+E_DIR],0
+ jl .leftedge
+ add bx,16
+ jmp .ledge
+.leftedge:
+ dec bx
+.ledge:
+ mov dx,[bp-20]
+ add dx,16
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .integrate
+ neg word [di+E_DIR]
+ neg word [di+E_VX]
+.integrate:
+ lea ax,[di+E_X]
+ ; AdvancePos(ax, [di+E_VX])
+ push word [di+E_VX]
+ push ax
+ call AdvancePos
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-22],ax
+ mov word [bp-26],1
+ cmp ax,[bp-18]
+ jge .xloop
+ mov word [bp-26],-1
+.xloop:
+ mov bx,[bp-18]
+ cmp bx,[bp-22]
+ je .gravity
+ add bx,[bp-26]
+ mov [bp-24],bx
+ cmp word [bp-26],0
+ jl .xprobe
+ add bx,15
+.xprobe:
+ mov dx,[bp-20]
+ inc dx
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .wall
+ add dx,13
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .wall
+ mov ax,[bp-24]
+ mov [bp-18],ax
+ jmp .xloop
+.wall:
+ neg word [di+E_DIR]
+ neg word [di+E_VX]
+ lea ax,[di+E_X]
+ ; SetPos(ax, [bp-18])
+ push word [bp-18]
+ push ax
+ call SetPos
+.gravity:
+ mov ax,[di+E_VY]
+ add ax,GRAVITY
+ cmp ax,FALL_MAX
+ jle .vy
+ mov ax,FALL_MAX
+.vy:
+ mov [di+E_VY],ax
+ lea ax,[di+E_Y]
+ ; AdvancePos(ax, [di+E_VY])
+ push word [di+E_VY]
+ push ax
+ call AdvancePos
+ ; GetWhole(ax)
+ push ax
+ call GetWhole
+ mov [bp-22],ax
+.yloop:
+ mov dx,[bp-20]
+ cmp dx,[bp-22]
+ jge .support
+ inc dx
+ mov [bp-24],dx
+ add dx,15
+ mov bx,[bp-18]
+ inc bx
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .floor
+ add bx,13
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .floor
+ mov ax,[bp-24]
+ mov [bp-20],ax
+ jmp .yloop
+.support:
+ mov dx,[bp-20]
+ add dx,16
+ mov bx,[bp-18]
+ inc bx
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jnz .floor
+ add bx,13
+ ; Solid(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call Solid
+ or ax,ax
+ jz .removal
+.floor:
+ mov word [di+E_VY],0
+ lea ax,[di+E_Y]
+ ; SetPos(ax, [bp-20])
+ push word [bp-20]
+ push ax
+ call SetPos
+.removal:
+ cmp word [bp-20],192
+ jge .remove
+ mov ax,[si+G_CAMERA]
+ sub ax,32
+ cmp word [di+E_TYPE],3
+ jne .lefttest
+ add ax,16
+.lefttest:
+ cmp [bp-18],ax
+ jge .done
+.remove:
+ mov word [di+E_STATE],5
+.done:
+ add sp,10 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 4
+; TriggerBlock(game*,head_x,head_y): mutate only working map and award once.
+TriggerBlock:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,6 ; local variables below BP-16
+ mov si,[bp+4]
+ mov ax,[bp+6]
+ mov dx,[bp+8]
+ ; GetTile(si, ax, dx)
+ push dx
+ push ax
+ push si
+ call GetTile
+ mov [bp-18],ax
+ mov ax,[bp+8]
+ mov cl,4
+ shr ax,cl
+ mov dx,60
+ mul dx
+ mov bx,[bp+6]
+ shr bx,cl
+ add bx,ax
+ cmp bx,MAP_BYTES
+ jb short .skipLongJump3472
+ jmp near .done
+.skipLongJump3472:
+ cmp word [bp-18],2
+ jne short .skipLongJump3474
+ jmp near .brick
+.skipLongJump3474:
+ cmp word [bp-18],3
+ je .coin
+ cmp word [bp-18],4
+ je short .skipLongJump3478
+ jmp near .done
+.skipLongJump3478:
+ mov byte [si+bx+G_MAP],5
+ lea di,[si+G_ITEMS]
+ mov cx,ITEM_COUNT
+.slot:
+ cmp word [di+E_STATE],5
+ je .spawn
+ add di,ENEMY_BYTES
+ dec cx
+ jnz .slot
+ jmp .done
+.spawn:
+ mov word [di+E_TYPE],3
+ mov word [di+E_STATE],1
+ mov word [di+E_DIR],1
+ mov word [di+E_VX],MUSHROOM_SPEED
+ mov word [di+E_VY],0
+ mov ax,[bp+6]
+ and ax,0FFF0h
+ lea dx,[di+E_X]
+ ; SetPos(dx, ax)
+ push ax
+ push dx
+ call SetPos
+ mov ax,[bp+8]
+ and ax,0FFF0h
+ sub ax,16
+ lea dx,[di+E_Y]
+ ; SetPos(dx, ax)
+ push ax
+ push dx
+ call SetPos
+ jmp .done
+.coin:
+ mov byte [si+bx+G_MAP],5
+ push dx
+ ; AddScore(si, 200, 0)
+ mov dx,0
+ push dx
+ mov dx,200
+ push dx
+ push si
+ call AddScore
+ pop dx
+ ; AddCoin(si)
+ push si
+ call AddCoin
+ mov ax,[bp+6]
+ and ax,0FFF0h
+ mov [si+G_POP_X],ax
+ mov ax,[bp+8]
+ and ax,0FFF0h
+ sub ax,16
+ mov [si+G_POP_Y],ax
+ mov word [si+G_POP_TIMER],8
+ jmp .done
+.brick:
+ cmp word [si+G_HP],2
+ jne .done
+ mov byte [si+bx+G_MAP],0
+ push dx
+ ; AddScore(si, 50, 0)
+ mov dx,0
+ push dx
+ mov dx,50
+ push dx
+ push si
+ call AddScore
+ pop dx
+.done:
+ add sp,6 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 6
+; UpdateItems(game*): queued block event, coin overlap and moving mushrooms.
+UpdateItems:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ sub sp,8 ; local variables below BP-16
+ mov si,[bp+4]
+ cmp word [si+G_POP_TIMER],0
+ je .block
+ dec word [si+G_POP_TIMER]
+ sub word [si+G_POP_Y],2
+.block:
+ cmp word [si+G_HITX],-1
+ je .coins
+ ; TriggerBlock(si, [si+G_HITX], [si+G_HITY])
+ push word [si+G_HITY]
+ push word [si+G_HITX]
+ push si
+ call TriggerBlock
+ mov word [si+G_HITX],-1
+.coins:
+ mov ax,[si+G_HY]
+ mov cl,4
+ sar ax,cl
+ mov [bp-18],ax
+ mov ax,[si+G_HY]
+ add ax,[si+G_HEIGHT]
+ dec ax
+ sar ax,cl
+ mov [bp-20],ax
+.row:
+ mov ax,[si+G_HX]
+ add ax,2
+ mov cl,4
+ shr ax,cl
+ mov [bp-22],ax
+ mov ax,[si+G_HX]
+ add ax,13
+ shr ax,cl
+ mov [bp-24],ax
+.col:
+ mov bx,[bp-22]
+ mov dx,[bp-18]
+ mov cl,4
+ shl bx,cl
+ shl dx,cl
+ ; GetTile(si, bx, dx)
+ push dx
+ push bx
+ push si
+ call GetTile
+ cmp ax,11
+ jne .nextcol
+ mov ax,[bp-18]
+ mov dx,60
+ mul dx
+ add ax,[bp-22]
+ mov bx,ax
+ mov byte [si+bx+G_MAP],0
+ push dx
+ ; AddScore(si, 200, 0)
+ mov dx,0
+ push dx
+ mov dx,200
+ push dx
+ push si
+ call AddScore
+ pop dx
+ ; AddCoin(si)
+ push si
+ call AddCoin
+.nextcol:
+ inc word [bp-22]
+ mov ax,[bp-22]
+ cmp ax,[bp-24]
+ jle .col
+ inc word [bp-18]
+ mov ax,[bp-18]
+ cmp ax,[bp-20]
+ jle .row
+ lea di,[si+G_ITEMS]
+ mov cx,ITEM_COUNT
+.item:
+ cmp word [di+E_STATE],1
+ jne .nextitem
+ ; MoveEntity(si, di)
+ push di
+ push si
+ call MoveEntity
+ cmp word [di+E_STATE],5
+ je .nextitem
+ ; HeroOverlap(si, di)
+ push di
+ push si
+ call HeroOverlap
+ or ax,ax
+ jz .nextitem
+ mov word [di+E_STATE],5
+ push dx
+ ; AddScore(si, 1000, 0)
+ mov dx,0
+ push dx
+ mov dx,1000
+ push dx
+ push si
+ call AddScore
+ pop dx
+ cmp word [si+G_HP],2
+ je .nextitem
+ mov word [si+G_HP],2
+ mov word [si+G_HEIGHT],32
+ sub word [si+G_HY],16
+ lea ax,[si+G_Y]
+ ; SetPos(ax, [si+G_HY])
+ push word [si+G_HY]
+ push ax
+ call SetPos
+.nextitem:
+ add di,ENEMY_BYTES
+ dec cx
+ jnz .item
+ add sp,8 ; release local variables
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
 
 
 ; ================================================================
@@ -2864,6 +3424,9 @@ StatePlaying:
  ; UpdateHero(si)
  push si
  call UpdateHero
+ ; UpdateItems(si)
+ push si
+ call UpdateItems
  ; UpdateClock(si)
  push si
  call UpdateClock
