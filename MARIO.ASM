@@ -3896,6 +3896,21 @@ StatePlaying:
  pop dx
  jmp .camera
 .flag:
+ mov ax,[si+G_HX]
+ add ax,14
+ cmp ax,848
+ jle .camera
+ cmp word [si+G_HX],864
+ jge .camera
+ cmp word [si+G_HY],144
+ jge .camera
+ mov ax,[si+G_HY]
+ add ax,[si+G_HEIGHT]
+ cmp ax,32
+ jle .camera
+ ; BeginWin(si)
+ push si
+ call BeginWin
 .camera:
  ; UpdateCamera(si)
  push si
@@ -4051,7 +4066,125 @@ StateLifeLost:
  pop ax
  pop bp
  ret 2
+; BeginWin(game*): classify feet row, add flag points once, freeze gameplay/time.
+BeginWin:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ cmp word [si+G_STATE],PLAYING
+ jne .done
+ mov word [si+G_STATE],WIN_SEQUENCE
+ mov word [si+G_ELAPSED],0
+ mov ax,[si+G_HY]
+ mov [si+G_WIN_START],ax
+ add ax,[si+G_HEIGHT]
+ dec ax
+ mov cl,4
+ sar ax,cl
+ mov bx,5000
+ cmp ax,3
+ jle .points
+ mov bx,2000
+ cmp ax,4
+ je .points
+ mov bx,800
+ cmp ax,5
+ je .points
+ mov bx,400
+ cmp ax,7
+ jle .points
+ mov bx,100
+.points:
+ mov [si+G_POLE_POINTS],bx
+ push dx
+ ; AddScore(si, bx, 0)
+ mov dx,0
+ push dx
+ push bx
+ push si
+ call AddScore
+ pop dx
+ mov word [si+G_HX],842
+ lea ax,[si+G_X]
+ push dx
+ ; SetPos(ax, 842)
+ mov dx,842
+ push dx
+ push ax
+ call SetPos
+ pop dx
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
+ ret 2
+; StateWin(game*):18 tick slide,18 tick disappearance, one-time remaining-time bonus.
 StateWin:
+ push bp
+ mov bp,sp
+ push ax
+ push bx
+ push cx
+ push dx
+ push si
+ push di
+ push es
+ push ds
+ mov si,[bp+4]
+ inc word [si+G_ELAPSED]
+ cmp word [si+G_ELAPSED],18
+ ja .walk
+ mov ax,144
+ sub ax,[si+G_HEIGHT]
+ sub ax,[si+G_WIN_START]
+ imul word [si+G_ELAPSED]
+ mov bx,18
+ idiv bx
+ add ax,[si+G_WIN_START]
+ mov [si+G_HY],ax
+ lea bx,[si+G_Y]
+ ; SetPos(bx, ax)
+ push ax
+ push bx
+ call SetPos
+ jmp .done
+.walk:
+ cmp word [si+G_ELAPSED],36
+ jb .done
+ mov word [si+G_STATE],LEVEL_COMPLETE
+ mov ax,[si+G_TIME]
+ mov bx,50
+ mul bx
+ mov [si+G_BONUS],ax
+ ; AddScore(si, ax, dx)
+ push dx
+ push ax
+ push si
+ call AddScore
+.done:
+ pop ds
+ pop es
+ pop di
+ pop si
+ pop dx
+ pop cx
+ pop bx
+ pop ax
+ pop bp
  ret 2
 ; StateComplete(game): Enter returns to the title after the win screen.
 StateComplete:
